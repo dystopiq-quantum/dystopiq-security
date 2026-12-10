@@ -1,3 +1,54 @@
 # Slither Findings Triage
 
-Pending initial CI Slither run. Findings will be populated directly from the CI Slither output.
+Static analysis report committed at [slither/report.md](slither/report.md), produced in CI by `slither . --filter-paths "contracts/lib/|invariants/" --checklist --fail-none` against `dystopiq@v0.2.0` (`contracts/src/**`).
+
+Total findings reported: **82** (`2` High, `6` Medium, `22` Low, `52` Informational).
+
+## Summary by Detector
+
+| Detector | Impact | Count | IDs | Disposition |
+| --- | --- | ---: | --- | --- |
+| `arbitrary-send-eth` | High | 2 | ID-0..ID-1 | False positive |
+| `incorrect-equality` | Medium | 5 | ID-2..ID-6 | False positive |
+| `unused-return` | Medium | 1 | ID-7 | False positive |
+| `missing-zero-check` | Low | 2 | ID-8..ID-9 | Accepted risk (by design) |
+| `calls-loop` | Low | 4 | ID-10..ID-13 | Accepted risk / False positive |
+| `reentrancy-events` | Low | 1 | ID-14 | False positive |
+| `timestamp` | Low | 15 | ID-15..ID-29 | Accepted risk |
+| `assembly` | Informational | 22 | ID-30..ID-51 | Accepted risk |
+| `cyclomatic-complexity` | Informational | 1 | ID-52 | Accepted risk |
+| `low-level-calls` | Informational | 3 | ID-53..ID-55 | Accepted risk |
+| `too-many-digits` | Informational | 17 | ID-56..ID-72 | False positive |
+| `unindexed-event-address` | Informational | 2 | ID-73..ID-74 | Accepted risk |
+| `unused-state` | Informational | 7 | ID-75..ID-81 | Accepted risk |
+
+## Detailed Triage
+
+### High
+
+- **ID-0 (`arbitrary-send-eth` in `DystopiqAccount._payFee`)** — **False positive.** `_payFee` is an internal helper called exclusively by `executeHybrid` after both ECDSA and post-quantum signatures are verified over the EIP-712 digest (which commits to `fee.token`, `fee.amount`, and `fee.relayer`) and under `nonReentrant`.
+- **ID-1 (`arbitrary-send-eth` in `DystopiqAccount._call`)** — **False positive.** `_call` is an internal helper only reachable through `executeHybrid` (dual-signed), `executeBatch` (`onlySelf` via `executeHybrid`), `executeClassic` (ECDSA-signed, bounded by `dailyLimit`, cannot target `address(this)` or `address(0)`), or `executeSession` (scoped to pre-authorized target, selector, value caps, and expiry).
+
+### Medium
+
+- **ID-2 (`incorrect-equality` in `DystopiqAccount.completeRecovery`)** — **False positive.** Checks `r.eta == 0` as a boolean presence sentinel for `pendingRecovery`, not a balance comparison.
+- **ID-3, ID-4, ID-5, ID-6 (`incorrect-equality` in `SchemeRegistry.isActive`, `applyChange`, `_set`, `isUsable`)** — **False positive.** Enum comparisons (`Status.Active`, `Status.Deprecated`, `Status.None`) and `c.eta == 0` sentinel check.
+- **ID-7 (`unused-return` in `DystopiqAccount.isValidSignature`)** — **False positive.** `ECDSA.tryRecover` returns `(address, RecoverError, bytes32)`. Both `rec` and `err` are checked on the next line; the third value is an optional error-detail word not needed for ERC-1271 validation.
+
+### Low
+
+- **ID-8, ID-9 (`missing-zero-check` on `guardian_` in `DystopiqAccount.initialize` and `setGuardian`)** — **Accepted risk (by design).** Setting `guardian = address(0)` explicitly disables guardian recovery; `startRecovery` reverts with `OnlyGuardian` whenever `guardian == address(0)`.
+- **ID-10, ID-12 (`calls-loop` in `PQMultisig._setConfig`)** — **Accepted risk.** Iterates over a small governance-configured signer list calling view function `registry.isActive` on the trusted immutable `SchemeRegistry`.
+- **ID-11 (`calls-loop` in `SchemeRegistry._checkVerifier`)** — **Accepted risk.** Invoked in constructor over a small bootstrap list of verifier contracts.
+- **ID-13 (`calls-loop` in `DystopiqAccount._call` via `executeBatch`)** — **Accepted risk (by design).** `executeBatch` intentionally executes an owner-signed batch of calls in a single hybrid-authenticated transaction.
+- **ID-14 (`reentrancy-events` in `DystopiqAccountFactory.createAccount`)** — **False positive.** `account.initialize(...)` is called on a freshly deployed EIP-1167 clone of the immutable `DystopiqAccount` implementation, which performs no external calls to untrusted addresses before returning and emitting `AccountCreated`.
+- **ID-15..ID-29 (`timestamp` in `DystopiqAccount`, `SchemeRegistry`, `PQMultisig`)** — **Accepted risk.** `block.timestamp` governs 24-hour daily limits, session expiries, 3-day `RECOVERY_DELAY`, and 48-hour timelocks. Minor L2 sequencer timestamp variance is negligible relative to these durations.
+
+### Informational
+
+- **ID-30..ID-51 (`assembly` in `Shake.sol` and `MLDSA44Verifier.sol`)** — **Accepted risk.** Yul assembly is required to make on-chain Keccak-f[1600] (SHAKE128/256) and ML-DSA-44 NTT/packing gas-feasible on the EVM. Correctness is verified against NIST ACVP vectors, NIST FIPS 202 vectors, and differential fuzzing in [dystopiq-quantum/mldsa-evm](https://github.com/dystopiq-quantum/mldsa-evm).
+- **ID-52 (`cyclomatic-complexity` in `Shake.xof.asm_0.rc()`)** — **Accepted risk.** 24-round constant lookup `switch` generated by `tools/gen_keccak.py`.
+- **ID-53..ID-55 (`low-level-calls` in `DystopiqAccount._call`, `_payFee`, `PQMultisig.execute`)** — **Accepted risk.** Required for generic call execution and native ETH transfers; return success flags are checked in all cases.
+- **ID-56..ID-72 (`too-many-digits` in `Shake.sol` and `MLDSA44Verifier.sol`)** — **False positive.** Standard 64-bit Keccak-f[1600] round constants and FIPS 204 ML-DSA-44 constants (`Q = 8380417`, `F = 8347681`).
+- **ID-73, ID-74 (`unindexed-event-address` on `RecoveryStarted`, `RecoveryCompleted`)** — **Accepted risk.** Informational logging ergonomics; no security impact.
+- **ID-75..ID-81 (`unused-state` in `MLDSA44Verifier.sol`)** — **Accepted risk.** `internal constant` declarations (`Q`, `F`, `GAMMA1`, `TWO_GAMMA2`, `GAMMA2`, `BETA`, `TAU`) document the FIPS 204 parameters inlined as literals inside assembly blocks; `constant` definitions consume zero storage slots.

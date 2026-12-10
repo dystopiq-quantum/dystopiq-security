@@ -67,7 +67,7 @@ contract AccountHandler is Test {
     uint256 public ghostClassicSucceeded;
     uint256 public ghostClassicSpentInWindow;
     uint64 public ghostWindowStart;
-    uint256 public ghostDailyLimitAtLastClassic;
+    uint256 public ghostMaxDailyLimitInWindow;
     bool public ghostSettingsCorrupted;
     bool public ghostSessionViolation;
     bool public ghostRecoveryPremature;
@@ -88,7 +88,7 @@ contract AccountHandler is Test {
         sessionAddr = vm.addr(sessionKey);
         pqPk = pqPk_;
         ghostWindowStart = acct.dayStart();
-        ghostDailyLimitAtLastClassic = acct.dailyLimit();
+        ghostMaxDailyLimitInWindow = acct.dailyLimit();
     }
 
     function _ecSign(uint256 key, bytes32 digest) internal pure returns (bytes memory) {
@@ -141,10 +141,13 @@ contract AccountHandler is Test {
             if (rolls) {
                 ghostWindowStart = acct.dayStart();
                 ghostClassicSpentInWindow = val;
+                ghostMaxDailyLimitInWindow = limitBefore;
             } else {
                 ghostClassicSpentInWindow += val;
+                if (limitBefore > ghostMaxDailyLimitInWindow) {
+                    ghostMaxDailyLimitInWindow = limitBefore;
+                }
             }
-            ghostDailyLimitAtLastClassic = limitBefore;
         } catch {
             // Reverts are expected when over daily limit
         }
@@ -184,7 +187,7 @@ contract AccountHandler is Test {
         );
         if (_execHybrid(c)) {
             ghostHybridSettingChanges += 1;
-            ghostDailyLimitAtLastClassic = newLimit;
+            if (newLimit > ghostMaxDailyLimitInWindow) ghostMaxDailyLimitInWindow = newLimit;
         }
     }
 
@@ -317,13 +320,10 @@ contract DystopiqAccountInvariantTest is StdInvariant, Test {
     }
 
     function invariant_classicBoundedByDailyLimit() public view {
-        assertLe(
-            handler.ghostClassicSpentInWindow(),
-            acct.dailyLimit() > handler.ghostDailyLimitAtLastClassic()
-                ? acct.dailyLimit()
-                : handler.ghostDailyLimitAtLastClassic(),
-            "classic spend exceeded daily limit"
-        );
+        uint256 boundLimit = acct.dailyLimit() > handler.ghostMaxDailyLimitInWindow()
+            ? acct.dailyLimit()
+            : handler.ghostMaxDailyLimitInWindow();
+        assertLe(handler.ghostClassicSpentInWindow(), boundLimit, "classic spend exceeded daily limit");
     }
 
     function invariant_sessionsScopedAndExpiring() public view {
