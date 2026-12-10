@@ -1,0 +1,6 @@
+contracts/lib/
+out/
+cache/
+broadcast/
+.env
+*.log
