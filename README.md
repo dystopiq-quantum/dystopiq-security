@@ -1,5 +1,7 @@
 # dystopiq-security
 
+[![Security CI](https://github.com/dystopiq-quantum/dystopiq-security/actions/workflows/security.yml/badge.svg)](https://github.com/dystopiq-quantum/dystopiq-security/actions/workflows/security.yml)
+
 Security documentation, threat model, account invariants, Foundry invariant test suite, and static analysis triage for [Dystopiq](https://github.com/dystopiq-quantum/dystopiq) (`v0.2.0`).
 
 ## Contents
